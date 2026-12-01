@@ -1,0 +1,93 @@
+# Automated security detection, on every push and weekly.
+#
+# This is the standing detection half of the platform's defences. The hardening
+# itself lives in the code (the CSP and header set in `src/shared/csp.ts`, the
+# fail-closed gates, the invariant tests in `tests/security.test.ts`); this
+# workflow is what catches a regression or a newly-disclosed vulnerability that
+# the code could not have known about when it was written.
+#
+# Three independent checks, each able to fail the build:
+#   audit    — a dependency with a known HIGH/CRITICAL advisory. Dependabot (see
+#              .github/dependabot.yml) opens the fix PR; this is the gate that
+#              stops one being merged, or a new advisory landing, unnoticed.
+#   codeql   — GitHub's static analysis (SAST) for JS/TS: injection, unsafe
+#              deserialisation, path traversal, and the rest of the CWE set.
+#              Results appear under the repository's Security tab. (Code scanning
+#              must be enabled for the repo for the upload to stick; the analysis
+#              runs regardless.)
+#   secrets  — a credential committed to the tree. The whole platform is built to
+#              fail closed without secrets and to keep them out of the bundle
+#              (decision #54); this is the backstop for a key pasted into a file.
+#
+# The weekly schedule matters: a dependency that is safe today can have an
+# advisory filed against it next Tuesday with no commit on our side, and the
+# cron run is what turns that into a red build rather than a silent exposure.
+
+name: Security
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  schedule:
+    # Mondays 06:17 UTC. Off the hour so it is not queued behind every other
+    # repository's on-the-hour cron.
+    - cron: "17 6 * * 1"
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Fail the build on a HIGH or CRITICAL advisory. Moderate and below are
+      # reported but do not block, so the gate stays meaningful rather than noisy.
+      - name: npm audit (high and above)
+        run: npm run audit:high
+
+  codeql:
+    name: CodeQL (SAST)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialise CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          # The extended suite adds the security-and-quality queries on top of
+          # the default security set.
+          queries: security-and-quality
+      - name: Analyse
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:javascript-typescript"
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # TruffleHog diffs a commit range, so it needs the history, not a
+          # shallow clone.
+          fetch-depth: 0
+      - name: TruffleHog (verified secrets)
+        uses: trufflesecurity/trufflehog@v3.90.8
+        with:
+          extra_args: --results=verified,unknown

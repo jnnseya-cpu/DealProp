@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { baselineCsp, carriesPersonalData, noncedCsp } from "@shared/csp";
+import { baselineCsp, carriesPersonalData, noncedCsp, securityHeaders } from "@shared/csp";
 import { OPERATOR_COOKIE, verifyOperatorCookie } from "@backend/auth/operator";
 import { readSession, SESSION_COOKIE } from "@backend/auth/session";
 
@@ -49,18 +49,23 @@ export async function middleware(request: NextRequest) {
   const nonce = personal ? Buffer.from(crypto.randomUUID()).toString("base64") : undefined;
   const csp = nonce === undefined ? baselineCsp() : noncedCsp(nonce);
 
+  // The CSP and the rest of the hardened header set are applied to every
+  // response together, from the one source in `@shared/csp`, so a response can
+  // never carry the policy without the transport and framing defences.
+  const harden = (response: NextResponse): NextResponse => {
+    response.headers.set("content-security-policy", csp);
+    for (const [name, value] of securityHeaders()) response.headers.set(name, value);
+    return response;
+  };
+
   const withCsp = (): NextResponse => {
     if (nonce === undefined) {
-      const response = NextResponse.next();
-      response.headers.set("content-security-policy", csp);
-      return response;
+      return harden(NextResponse.next());
     }
     const requestHeaders = new Headers(request.headers);
     requestHeaders.set("content-security-policy", csp);
     requestHeaders.set("x-nonce", nonce);
-    const response = NextResponse.next({ request: { headers: requestHeaders } });
-    response.headers.set("content-security-policy", csp);
-    return response;
+    return harden(NextResponse.next({ request: { headers: requestHeaders } }));
   };
 
   // Every staff surface under /operator/ is gated here too — the second layer

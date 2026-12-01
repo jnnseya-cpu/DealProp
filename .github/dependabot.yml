@@ -1,0 +1,48 @@
+# Automated dependency-update pull requests.
+#
+# This is the automated-fixing half of the platform's dependency security: when
+# an advisory is filed against a package we use, Dependabot opens the PR that
+# bumps it, and CI (ci.yml + security.yml) gates that PR exactly like any other
+# — typecheck, both-engine tests, build, preflight, audit, SAST. A fix is never
+# merged blind; it is merged green.
+#
+# Updates are grouped so a quiet week is one or two PRs, not thirty. Security
+# updates are not held to the weekly schedule by GitHub — an advisory-driven bump
+# is opened as soon as the advisory lands.
+
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+    open-pull-requests-limit: 10
+    groups:
+      # Patch and minor bumps for production and dev dependencies, batched. A
+      # major bump stays its own PR, because it can carry a breaking change worth
+      # reading on its own.
+      production-minor:
+        dependency-type: production
+        update-types: ["minor", "patch"]
+      development-minor:
+        dependency-type: development
+        update-types: ["minor", "patch"]
+    labels: ["dependencies"]
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps-dev"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+    groups:
+      actions:
+        patterns: ["*"]
+    labels: ["dependencies", "github-actions"]
+    commit-message:
+      prefix: "ci"

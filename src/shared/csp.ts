@@ -125,3 +125,43 @@ export function carriesPersonalData(pathname: string): boolean {
     (prefix) => pathname === prefix || pathname.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`),
   );
 }
+
+/**
+ * The response security headers that are NOT the Content-Security-Policy.
+ *
+ * The CSP closes injection; these close the other standing browser-level
+ * attacks, and they are set here — in one place, as data — for the same reason
+ * the CSP is: a header assembled per-route drifts the first time somebody adds
+ * a route, so every response gets the same hardened set from middleware and
+ * there is one list to read.
+ *
+ *  - `Strict-Transport-Security`: once a browser has seen the site over HTTPS it
+ *    refuses to talk to it over HTTP for two years, which closes the
+ *    downgrade/stripping attack. `preload` is eligible because `includeSubDomains`
+ *    is set. Browsers ignore it on a plain-HTTP (localhost) response, so it is
+ *    safe to send unconditionally.
+ *  - `X-Content-Type-Options: nosniff`: a stylesheet or JSON response can never
+ *    be re-interpreted as script by content sniffing.
+ *  - `Referrer-Policy`: a capability URL (a seller's result link, a funder's
+ *    dataroom token) must never leak in a `Referer` header to a third-party
+ *    origin. Same-origin navigations still carry the full path; cross-origin
+ *    ones carry only the origin.
+ *  - `X-Frame-Options: DENY`: duplicates `frame-ancestors 'none'` for the
+ *    browsers that honour only one of the two — clickjacking is closed by both.
+ *  - `Permissions-Policy`: the platform uses no camera, microphone, geolocation
+ *    or payment API, so every powerful feature is denied outright rather than
+ *    left at the browser default.
+ *  - `Cross-Origin-Opener-Policy: same-origin`: a window this site opens, or
+ *    that opens it, cannot share a browsing-context group, which removes the
+ *    cross-origin `window` references a tabnabbing or Spectre-class attack needs.
+ */
+export function securityHeaders(): ReadonlyArray<readonly [string, string]> {
+  return [
+    ["strict-transport-security", "max-age=63072000; includeSubDomains; preload"],
+    ["x-content-type-options", "nosniff"],
+    ["referrer-policy", "strict-origin-when-cross-origin"],
+    ["x-frame-options", "DENY"],
+    ["permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"],
+    ["cross-origin-opener-policy", "same-origin"],
+  ];
+}
