@@ -44,6 +44,8 @@ export interface BrownfieldEntity {
   readonly "planning-permission-status"?: string;
   /** Hyphenated, e.g. "full-planning-permission" | "outline-planning-permission". */
   readonly "planning-permission-type"?: string;
+  /** The date the permission was granted (distinct from the register entry date). */
+  readonly "permission-date"?: string;
   readonly deliverable?: string;
   readonly "site-plan-url"?: string;
   readonly "entry-date"?: string;
@@ -75,6 +77,12 @@ export interface LandOpportunity {
   readonly minUnits?: number;
   readonly maxUnits?: number;
   readonly planningStatus: PlanningStatus;
+  /**
+   * The date the recorded permission was granted, where the register gives one.
+   * Distinct from `asOf` (the register's own entry date): a consent's currency
+   * is measured from when it was granted, not from when the register was built.
+   */
+  readonly permissionDate?: string;
   /** True where the register records a public authority owns it. */
   readonly ownershipPublic: boolean;
   readonly deliverable?: boolean;
@@ -186,6 +194,17 @@ export function mapBrownfieldEntity(entity: BrownfieldEntity, kind: LandKind = "
   const mappedPlanning = mapBrownfieldPlanning(entity["planning-permission-status"], entity["planning-permission-type"]);
   const planningStatus = kind === "allocation" && mappedPlanning === "none" ? "allocated" : mappedPlanning;
 
+  // The permission grant date, where the register gives one. Registers vary in
+  // the key they use, so read the documented field and the common aliases; an
+  // absent date is left undefined (a consent with no date gets the cautious
+  // "confirm it's live" note downstream, never a guessed age).
+  const permissionDateRaw = [
+    entity["permission-date"],
+    entity["permissioned-date"],
+    entity["planning-permission-date"],
+  ].find((v): v is string => typeof v === "string" && v.trim() !== "");
+  const permissionDate = permissionDateRaw?.trim();
+
   return {
     id: reference,
     reference,
@@ -197,6 +216,7 @@ export function mapBrownfieldEntity(entity: BrownfieldEntity, kind: LandKind = "
     ...(minUnits !== undefined ? { minUnits: Math.round(minUnits) } : {}),
     ...(maxUnits !== undefined ? { maxUnits: Math.round(maxUnits) } : {}),
     planningStatus,
+    ...(permissionDate !== undefined ? { permissionDate } : {}),
     ownershipPublic,
     ...(deliverableRaw === "yes" || deliverableRaw === "true" ? { deliverable: true } : deliverableRaw === "no" || deliverableRaw === "false" ? { deliverable: false } : {}),
     ...(orgEntity !== undefined ? { organisationEntity: orgEntity } : {}),

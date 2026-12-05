@@ -1,5 +1,6 @@
 import { Panel, Badge, Stat, KeyValue } from "@/app/components/chrome";
 import type { SourcedSite, AcquisitionView } from "@backend/land/sourcingService";
+import { consentCaution } from "@shared/domain/land/consent";
 import type { LandDisposal } from "@shared/domain/land/disposals";
 import type { RiskBand } from "@shared/domain/land/sourcing";
 import type { ControlStructure } from "@shared/domain/land/types";
@@ -102,6 +103,11 @@ export function OpportunityCard({ s }: { s: SourcedSite }) {
       ? `${o.minUnits}–${o.maxUnits}`
       : `${o.maxUnits ?? o.minUnits}`
     : `~${a.potential.units}`;
+  // Is the recorded consent still current? The register's planning status is
+  // as-at its entry date, often years old; a full permission lapses after 3
+  // years unless started (TCPA 1990 s.91). Reading the clock here is fine — this
+  // is the view layer; the rule itself is pure and testable (consent.ts).
+  const consent = consentCaution(o, new Date().toISOString().slice(0, 10));
   return (
     <Panel
       className="mt-6"
@@ -119,6 +125,28 @@ export function OpportunityCard({ s }: { s: SourcedSite }) {
           note={o.deliverable === true ? "deliverable" : o.deliverable === false ? "not deliverable" : "—"}
         />
       </div>
+
+      {/* Consent currency: a "full"/"outline" badge from a register compiled
+          years ago may be a dead permission. Shown as a warning (reserved warn
+          tone is sanctioned for a genuine verdict) when the consent has very
+          likely lapsed, and as a neutral note when the register gave no date to
+          judge by — never silently presenting a stale consent as live (#66). */}
+      {consent !== undefined && consent.currency !== "current" && (
+        <p
+          className={`mt-5 border-l-2 py-1 pl-3 text-[13px] leading-relaxed ${
+            consent.currency === "likely-lapsed"
+              ? "border-red-600/60 text-ink-200"
+              : "border-ink-600 text-ink-300"
+          }`}
+        >
+          <span className="mr-2 align-middle">
+            <Badge tone={consent.currency === "likely-lapsed" ? "bad" : "neutral"}>
+              {consent.currency === "likely-lapsed" ? "consent may have lapsed" : "consent date not recorded"}
+            </Badge>
+          </span>
+          {consent.note}
+        </p>
+      )}
 
       <h3 className="eyebrow mt-6">Control structures</h3>
       {a.structures.length > 0 ? (
