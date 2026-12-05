@@ -1085,6 +1085,17 @@ async function countBrownfieldSites(): Promise<number> {
   return (db.brownfieldSites ?? []).length;
 }
 
+async function deleteBrownfieldSites(references: readonly string[]): Promise<number> {
+  if (references.length === 0) return 0;
+  return mutate((db) => {
+    const list = db.brownfieldSites ?? [];
+    const drop = new Set(references);
+    const before = list.length;
+    db.brownfieldSites = list.filter((r) => !drop.has(r.opportunity.reference));
+    return before - db.brownfieldSites.length;
+  });
+}
+
 /** Soonest deadline first; undated last; then by id. */
 function byDeadline(a: LandDisposal, b: LandDisposal): number {
   if (a.deadline !== undefined && b.deadline !== undefined) {
@@ -1725,6 +1736,7 @@ export const fileStore: Store = {
   saveBrownfieldSites,
   listBrownfieldSites,
   countBrownfieldSites,
+  deleteBrownfieldSites,
   saveLandDisposals,
   listLandDisposals,
   countLandDisposals,

@@ -990,6 +990,7 @@ export interface AuditEvent {
 export type AuditAction =
   | "brownfield-register-loaded"
   | "brownfield-register-load-failed"
+  | "brownfield-register-deduped"
   | "land-disposals-loaded"
   | "land-disposals-load-failed"
   | "sign-in"
@@ -1262,6 +1263,13 @@ export interface Store {
   saveBrownfieldSites(records: readonly StoredBrownfieldSite[]): Promise<number>;
   listBrownfieldSites(opts: { limit: number; offset?: number; postcodeArea?: string; planningStatuses?: readonly string[] }): Promise<readonly StoredBrownfieldSite[]>;
   countBrownfieldSites(): Promise<number>;
+  /**
+   * Remove sites by reference. Used only by the one-off geometry-dedup pass to
+   * drop copies of a site already written under another reference; the table is
+   * a reproducible cache of a public register, so a targeted delete is safe
+   * (unlike the append-only audit and ledger tables). Returns the number removed.
+   */
+  deleteBrownfieldSites(references: readonly string[]): Promise<number>;
   /**
    * Contracts Finder disposals. Upsert by id (a re-load refreshes), read
    * soonest-deadline-first (undated last), counted for readiness.

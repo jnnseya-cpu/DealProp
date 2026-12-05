@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { tokenMatches } from "@backend/auth/tokens";
-import { loadBrownfield, ENGLAND_BBOX } from "@backend/land/brownfieldLoad";
+import { loadBrownfield, dedupeBrownfieldStore, ENGLAND_BBOX } from "@backend/land/brownfieldLoad";
 import type { BoundingBox } from "@backend/land/brownfieldSource";
 import { countBrownfieldSites } from "@backend/store/repository";
 import { audit } from "@backend/audit";
@@ -62,6 +62,27 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   const url = new URL(request.url);
+
+  // One-off hygiene: `?dedup=1` removes copies of a site already stored under
+  // another reference (the geometry duplicates the load now skips at write time,
+  // but which a store loaded before that existed still holds). It is fast and
+  // in-process (no network), so it runs synchronously and returns the before/
+  // after; safe to re-run — a second pass finds nothing. Guarded by `running` so
+  // it cannot race a load.
+  if (url.searchParams.get("dedup") === "1") {
+    running = true;
+    try {
+      const summary = await dedupeBrownfieldStore();
+      await audit("brownfield-register-deduped", {
+        subject: "store",
+        detail: `scanned ${summary.scanned}, removed ${summary.removed}, remaining ${summary.remaining}`,
+      }).catch(() => undefined);
+      return NextResponse.json({ deduped: true, ...summary });
+    } finally {
+      running = false;
+    }
+  }
+
   const region = parseBbox(url.searchParams.get("bbox")) ?? ENGLAND_BBOX;
   const stepRaw = Number(url.searchParams.get("step"));
   const step = Number.isFinite(stepRaw) && stepRaw > 0 ? stepRaw : 1;

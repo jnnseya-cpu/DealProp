@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { siteDedupKey, type LandOpportunity } from "../src/shared/domain/land/brownfield";
+import { siteDedupKey, dedupeStoredSites, type LandOpportunity, type StoredBrownfieldSite } from "../src/shared/domain/land/brownfield";
 import { densityFlag, HIGH_DENSITY_DPH } from "../src/shared/domain/land/capacity";
 
 function opp(over: Partial<LandOpportunity> & { reference: string }): LandOpportunity {
@@ -53,6 +53,58 @@ describe("siteDedupKey — collapses a re-listed site, keeps distinct plots", ()
     const a = opp({ reference: "REF-A", name: "REF-A", areaHectares: 1, organisationEntity: 10 });
     const b = opp({ reference: "REF-B", name: "REF-B", areaHectares: 1, organisationEntity: 10 });
     expect(siteDedupKey(a)).not.toBe(siteDedupKey(b));
+  });
+});
+
+describe("dedupeStoredSites — keeps the best copy, names the rest to remove", () => {
+  const rec = (over: Partial<LandOpportunity> & { reference: string }, score = 100): StoredBrownfieldSite => ({
+    opportunity: opp(over),
+    score,
+  });
+
+  it("a site with no duplicate is kept and nothing is removed", () => {
+    const { keep, removeRefs } = dedupeStoredSites([rec({ reference: "A", name: "A St", areaHectares: 1, organisationEntity: 1 })]);
+    expect(keep).toHaveLength(1);
+    expect(removeRefs).toEqual([]);
+  });
+
+  it("collapses a vintage duplicate, keeping the most recent register entry", () => {
+    const older = rec({ reference: "C437", name: "3-4 Bishopgate Street", areaHectares: 0.13, organisationEntity: 55, asOf: "2018-09-21" });
+    const newer = rec({ reference: "CC437", name: "3-4 Bishopgate Street", areaHectares: 0.13, organisationEntity: 55, asOf: "2019-12-31" });
+    const { keep, removeRefs } = dedupeStoredSites([older, newer]);
+    expect(keep).toHaveLength(1);
+    expect(keep[0]!.opportunity.reference).toBe("CC437"); // newer asOf wins
+    expect(removeRefs).toEqual(["C437"]);
+  });
+
+  it("when entry dates tie, prefers the copy carrying a permission date", () => {
+    const withDate = rec({ reference: "X1", name: "Site", areaHectares: 1, organisationEntity: 7, asOf: "2020-01-01", permissionDate: "2019-01-01" });
+    const without = rec({ reference: "X2", name: "Site", areaHectares: 1, organisationEntity: 7, asOf: "2020-01-01" });
+    const { keep, removeRefs } = dedupeStoredSites([without, withDate]);
+    expect(keep[0]!.opportunity.reference).toBe("X1");
+    expect(removeRefs).toEqual(["X2"]);
+  });
+
+  it("never merges distinct plots at one address (different area)", () => {
+    const a = rec({ reference: "C422A", name: "Newhall/Charlotte", areaHectares: 0.42, organisationEntity: 55 });
+    const b = rec({ reference: "C422B", name: "Newhall/Charlotte", areaHectares: 0.2, organisationEntity: 55 });
+    const { keep, removeRefs } = dedupeStoredSites([a, b]);
+    expect(keep).toHaveLength(2);
+    expect(removeRefs).toEqual([]);
+  });
+
+  it("is idempotent in effect: the kept set has no remaining duplicates", () => {
+    const all = [
+      rec({ reference: "A1", name: "One", areaHectares: 1, organisationEntity: 1, asOf: "2020-01-01" }),
+      rec({ reference: "A2", name: "One", areaHectares: 1, organisationEntity: 1, asOf: "2021-01-01" }),
+      rec({ reference: "A3", name: "One", areaHectares: 1, organisationEntity: 1, asOf: "2019-01-01" }),
+    ];
+    const { keep, removeRefs } = dedupeStoredSites(all);
+    expect(keep).toHaveLength(1);
+    expect(keep[0]!.opportunity.reference).toBe("A2"); // the latest vintage
+    expect([...removeRefs].sort()).toEqual(["A1", "A3"]);
+    // Running again over the kept set removes nothing.
+    expect(dedupeStoredSites(keep).removeRefs).toEqual([]);
   });
 });
 

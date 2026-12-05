@@ -1728,6 +1728,16 @@ export const postgresStore: Store = {
     return Number(rows[0]?.count ?? 0);
   },
 
+  async deleteBrownfieldSites(references: readonly string[]): Promise<number> {
+    if (references.length === 0) return 0;
+    await ensureSchema();
+    const { rowCount } = await getPool().query(
+      "DELETE FROM brownfield_sites WHERE id = ANY($1)",
+      [references],
+    );
+    return rowCount ?? 0;
+  },
+
   async saveLandDisposals(disposals: readonly LandDisposal[]): Promise<number> {
     if (disposals.length === 0) return 0;
     await ensureSchema();

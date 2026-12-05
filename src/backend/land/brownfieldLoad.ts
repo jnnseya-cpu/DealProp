@@ -1,9 +1,14 @@
 import { assessLandSite } from "@shared/domain/land/sourcing";
-import { opportunityToLandSite, siteDedupKey, type StoredBrownfieldSite } from "@shared/domain/land/brownfield";
+import { dedupeStoredSites, opportunityToLandSite, siteDedupKey, type StoredBrownfieldSite } from "@shared/domain/land/brownfield";
 import { assertSourceUsable } from "@shared/domain/sources";
 import { Fetcher } from "@backend/discovery/fetcher";
 import { fetchBrownfieldSites, LAND_FEEDS, type BoundingBox, type LandFeedKey } from "@backend/land/brownfieldSource";
-import { saveBrownfieldSites, countBrownfieldSites } from "@backend/store/repository";
+import {
+  saveBrownfieldSites,
+  countBrownfieldSites,
+  listBrownfieldSites,
+  deleteBrownfieldSites,
+} from "@backend/store/repository";
 
 /**
  * The national Brownfield Land Register load, shared by the CLI script and the
@@ -105,4 +110,44 @@ export async function loadBrownfield(opts: LoadOptions = {}): Promise<LoadSummar
 
   const total = await countBrownfieldSites();
   return { tiles: tiles.length, unique: seen.size, written, total, cappedTiles };
+}
+
+export interface DedupeSummary {
+  /** Sites read from the store before the pass. */
+  readonly scanned: number;
+  /** Geometry-duplicate copies removed. */
+  readonly removed: number;
+  /** Distinct physical sites remaining. */
+  readonly remaining: number;
+}
+
+/**
+ * One-off hygiene pass: remove copies of a site already stored under another
+ * reference (the geometry duplicates the load now skips at write time, but which
+ * a store loaded before that existed still holds).
+ *
+ * Reads the whole table in pages, decides the canonical record per physical site
+ * with the pure `dedupeStoredSites`, and deletes only the proven duplicates in
+ * chunks. Safe to re-run: a second pass finds nothing to remove. It never
+ * touches a site that has no duplicate, and — unlike a clear-and-reload — cannot
+ * lose data to a feed outage, because it only deletes rows it has proven
+ * redundant against a row it is keeping.
+ */
+export async function dedupeBrownfieldStore(pageSize = 2000): Promise<DedupeSummary> {
+  const all: StoredBrownfieldSite[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await listBrownfieldSites({ limit: pageSize, offset });
+    all.push(...page);
+    if (page.length < pageSize) break;
+  }
+
+  const { removeRefs } = dedupeStoredSites(all);
+  let removed = 0;
+  const CHUNK = 500;
+  for (let i = 0; i < removeRefs.length; i += CHUNK) {
+    removed += await deleteBrownfieldSites(removeRefs.slice(i, i + CHUNK));
+  }
+
+  const remaining = await countBrownfieldSites();
+  return { scanned: all.length, removed, remaining };
 }

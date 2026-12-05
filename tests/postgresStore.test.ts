@@ -255,6 +255,18 @@ function contract(name: string, load: () => Promise<Store>, reset: () => Promise
         expect(page2.map((p) => p.opportunity.reference)).toEqual(["B"]);
       });
 
+      it("deletes by reference (the dedup pass), leaving the rest, idempotently", async () => {
+        await store.saveBrownfieldSites([bf("A", 90), bf("B", 80), bf("C", 70)]);
+        const removed = await store.deleteBrownfieldSites(["B", "C"]);
+        expect(removed).toBe(2);
+        const page = await store.listBrownfieldSites({ limit: 10 });
+        expect(page.map((p) => p.opportunity.reference)).toEqual(["A"]);
+        // A reference already gone removes nothing; an empty list is a no-op.
+        expect(await store.deleteBrownfieldSites(["B"])).toBe(0);
+        expect(await store.deleteBrownfieldSites([])).toBe(0);
+        expect(await store.countBrownfieldSites()).toBe(1);
+      });
+
       it("filters by postcode area", async () => {
         await store.saveBrownfieldSites([bf("A", 90, "CV1 1AA"), bf("B", 80, "B1 1AA")]);
         const cv = await store.listBrownfieldSites({ limit: 10, postcodeArea: "CV" });

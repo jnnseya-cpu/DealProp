@@ -474,6 +474,10 @@ export async function countBrownfieldSites() {
   return (await store()).countBrownfieldSites();
 }
 
+export async function deleteBrownfieldSites(references: readonly string[]) {
+  return (await store()).deleteBrownfieldSites(references);
+}
+
 export async function saveLandDisposals(disposals: Parameters<Awaited<ReturnType<typeof store>>["saveLandDisposals"]>[0]) {
   return (await store()).saveLandDisposals(disposals);
 }

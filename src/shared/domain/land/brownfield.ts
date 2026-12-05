@@ -144,6 +144,68 @@ export interface StoredBrownfieldSite {
 }
 
 /**
+ * Collapse stored sites that are the same physical site (by `siteDedupKey`),
+ * keeping the best record in each group and naming the rest for removal.
+ *
+ * This is the one-off hygiene pass for a store loaded before geometry dedup
+ * existed (the load now skips the second copy at write time; this removes copies
+ * already written). It is pure — it decides what to keep and what to delete, and
+ * the store does the deleting — so the "which copy wins" rule is testable without
+ * a database.
+ *
+ * Within a group the canonical record is the one most worth keeping: the most
+ * recent register entry (`asOf`) first, because a later vintage is the current
+ * view; then the one that actually carries a permission date (more to show);
+ * then the higher recorded capacity; and finally the lexically-first reference,
+ * purely so the choice is deterministic. Only proven duplicates are ever removed
+ * — a group of one keeps its single row.
+ */
+export function dedupeStoredSites(all: readonly StoredBrownfieldSite[]): {
+  readonly keep: readonly StoredBrownfieldSite[];
+  readonly removeRefs: readonly string[];
+} {
+  const groups = new Map<string, StoredBrownfieldSite[]>();
+  for (const rec of all) {
+    const key = siteDedupKey(rec.opportunity);
+    const g = groups.get(key);
+    if (g === undefined) groups.set(key, [rec]);
+    else g.push(rec);
+  }
+
+  const keep: StoredBrownfieldSite[] = [];
+  const removeRefs: string[] = [];
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      keep.push(group[0]!);
+      continue;
+    }
+    const sorted = [...group].sort(betterFirst);
+    keep.push(sorted[0]!);
+    for (let i = 1; i < sorted.length; i++) removeRefs.push(sorted[i]!.opportunity.reference);
+  }
+  return { keep, removeRefs };
+}
+
+/** Order two records of one site so the record to keep sorts first. */
+function betterFirst(a: StoredBrownfieldSite, b: StoredBrownfieldSite): number {
+  const ao = a.opportunity;
+  const bo = b.opportunity;
+  // Most recent register entry wins (a later vintage is the current view).
+  if (ao.asOf !== bo.asOf) return ao.asOf < bo.asOf ? 1 : -1;
+  // Then the one that carries a permission date (more to show, and the thing
+  // the currency caution needs).
+  const aHasDate = ao.permissionDate !== undefined;
+  const bHasDate = bo.permissionDate !== undefined;
+  if (aHasDate !== bHasDate) return aHasDate ? -1 : 1;
+  // Then the higher recorded capacity.
+  const aUnits = ao.maxUnits ?? ao.minUnits ?? 0;
+  const bUnits = bo.maxUnits ?? bo.minUnits ?? 0;
+  if (aUnits !== bUnits) return bUnits - aUnits;
+  // Finally, deterministic by reference.
+  return ao.reference.localeCompare(bo.reference);
+}
+
+/**
  * A geometry-safe key for collapsing the SAME physical site recorded twice.
  *
  * A register republished across vintages lists one site under two references
