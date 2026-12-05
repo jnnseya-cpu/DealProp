@@ -1,5 +1,5 @@
 import { assessLandSite } from "@shared/domain/land/sourcing";
-import { opportunityToLandSite, type StoredBrownfieldSite } from "@shared/domain/land/brownfield";
+import { opportunityToLandSite, siteDedupKey, type StoredBrownfieldSite } from "@shared/domain/land/brownfield";
 import { assertSourceUsable } from "@shared/domain/sources";
 import { Fetcher } from "@backend/discovery/fetcher";
 import { fetchBrownfieldSites, LAND_FEEDS, type BoundingBox, type LandFeedKey } from "@backend/land/brownfieldSource";
@@ -69,7 +69,13 @@ export async function loadBrownfield(opts: LoadOptions = {}): Promise<LoadSummar
 
   const fetcher = opts.fetcher ?? new Fetcher();
   const tiles = brownfieldTiles(opts.region ?? ENGLAND_BBOX, opts.step ?? 1);
+  // Two dedup keys, both first-wins. `seen` collapses the same reference across
+  // overlapping tiles (the same row fetched twice). `seenGeo` collapses the same
+  // physical site republished under two references across register vintages
+  // (same authority + label + area) — distinct plots at one address differ by
+  // area and survive. See siteDedupKey.
   const seen = new Set<string>();
+  const seenGeo = new Set<string>();
   let written = 0;
   let cappedTiles = 0;
 
@@ -83,6 +89,9 @@ export async function loadBrownfield(opts: LoadOptions = {}): Promise<LoadSummar
       for (const o of r.opportunities) {
         if (seen.has(o.reference)) continue;
         seen.add(o.reference);
+        const geoKey = siteDedupKey(o);
+        if (seenGeo.has(geoKey)) continue; // same physical site under another reference
+        seenGeo.add(geoKey);
         records.push({ opportunity: o, score: assessLandSite(opportunityToLandSite(o)).sourceabilityScore });
       }
       if (records.length > 0) written += await saveBrownfieldSites(records);

@@ -143,6 +143,32 @@ export interface StoredBrownfieldSite {
   readonly score: number;
 }
 
+/**
+ * A geometry-safe key for collapsing the SAME physical site recorded twice.
+ *
+ * A register republished across vintages lists one site under two references
+ * (e.g. Birmingham's "3-4 Bishopgate Street" as both C437 and CC437 — identical
+ * address, 0.13 ha, 142 units). Dedup by reference alone keeps both. But two
+ * genuinely distinct plots often share one address and differ only by a letter
+ * suffix and their area (C422A at 0.42 ha vs C422B at 0.2 ha), so the key must
+ * NOT merge those.
+ *
+ * The discriminator is therefore the physical identity: the authority that
+ * published it, the site label, and the area to two decimal places. Same
+ * authority + same label + same area ⇒ the same site; a different area ⇒ a
+ * different plot, kept apart. Where the label is only the bare reference (the
+ * register gave no address or name), the reference is in the key, so nothing is
+ * merged on no evidence — the cautious direction (never collapse two sites we
+ * cannot prove are one). Capacity, consent and dates are deliberately NOT in the
+ * key: a vintage can revise those for one site, and they must not split it.
+ */
+export function siteDedupKey(opp: LandOpportunity): string {
+  const label = opp.name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const area = opp.areaHectares.toFixed(2);
+  const org = opp.organisationEntity ?? "";
+  return `${org}|${label}|${area}`;
+}
+
 /** The postcode area (leading letters) of an opportunity, for store indexing. */
 export function postcodeAreaOf(postcode: string | undefined): string {
   if (typeof postcode !== "string") return "";

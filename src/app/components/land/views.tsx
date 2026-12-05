@@ -1,6 +1,7 @@
 import { Panel, Badge, Stat, KeyValue } from "@/app/components/chrome";
 import type { SourcedSite, AcquisitionView } from "@backend/land/sourcingService";
 import { consentCaution } from "@shared/domain/land/consent";
+import { densityFlag } from "@shared/domain/land/capacity";
 import type { LandDisposal } from "@shared/domain/land/disposals";
 import type { RiskBand } from "@shared/domain/land/sourcing";
 import type { ControlStructure } from "@shared/domain/land/types";
@@ -108,6 +109,8 @@ export function OpportunityCard({ s }: { s: SourcedSite }) {
   // years unless started (TCPA 1990 s.91). Reading the clock here is fine — this
   // is the view layer; the rule itself is pure and testable (consent.ts).
   const consent = consentCaution(o, new Date().toISOString().slice(0, 10));
+  // Only check the register's own capacity, never the engine estimate.
+  const density = hasRegisterCapacity ? densityFlag(o) : undefined;
   return (
     <Panel
       className="mt-6"
@@ -145,6 +148,18 @@ export function OpportunityCard({ s }: { s: SourcedSite }) {
             </Badge>
           </span>
           {consent.note}
+        </p>
+      )}
+
+      {/* Register capacity sanity: a towers-scale dwellings-per-hectare figure is
+          shown (the LPA's number leads, #6) but flagged to verify — neutral, not
+          a warning, since it may be a genuine high-rise scheme. */}
+      {density !== undefined && (
+        <p className="mt-5 border-l-2 border-ink-600 py-1 pl-3 text-[13px] leading-relaxed text-ink-300">
+          <span className="mr-2 align-middle">
+            <Badge tone="neutral">verify density</Badge>
+          </span>
+          {density.note}
         </p>
       )}
 
