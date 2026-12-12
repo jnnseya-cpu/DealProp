@@ -179,3 +179,32 @@ describe("every authentication cookie is httpOnly, secure in production, and sam
     expect(offenders).toEqual([]);
   });
 });
+
+describe("per-deal photo access is gated on a reveal, not a blanket permission (F2)", () => {
+  const route = readFileSync(
+    path.join(SRC, "app/api/deal-image/[dealId]/[position]/route.ts"),
+    "utf8",
+  );
+
+  it("checks a reveal of THIS deal and never grants on view-deal-material alone", () => {
+    // Deal ids are public on /opportunities, so a blanket view-deal-material
+    // check (held by every certified investor) would hand out every property's
+    // photos for free. The gate must be staff OR a non-refunded reveal.
+    expect(route).toContain("listRevealsForDeal");
+    expect(route).toContain("refundedAt === undefined");
+    // The old blanket allow must not come back.
+    expect(route).not.toContain('can(viewer.account, "view-deal-material")');
+  });
+});
+
+describe("Deal Hunt actions re-scope entity ids to the caller (F4)", () => {
+  const actions = readFileSync(path.join(SRC, "app/operator/hunts/actions.ts"), "utf8");
+
+  it("the id-taking actions all gate on mayActForInvestor", () => {
+    // A self-service investor must not act on another investor's run/result by
+    // supplying its id — the actions re-check ownership like the pages do.
+    const guarded = actions.split("mayActForInvestor").length - 1;
+    // save, compare, openAppraisal, watch, runWatch + the helper definition.
+    expect(guarded).toBeGreaterThanOrEqual(5);
+  });
+});

@@ -123,4 +123,31 @@ describe("Fetcher host defences", () => {
     expect(r.ok).toBe(false);
     expect(r.outcome).toBe("host-not-allowed");
   });
+
+  it("checks DNS BEFORE fetching robots.txt — a rebinding target gets no request at all", async () => {
+    // The ordering fix: if the resolver blocks the host, not even /robots.txt
+    // must have left for it. Any transport call here is a failure.
+    const calls: string[] = [];
+    const transport = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return new Response("", { status: 200 });
+    }) as unknown as typeof fetch;
+    const fetcher = new Fetcher({ transport, resolveHost: async () => ["127.0.0.1"], ...quiet });
+
+    const r = await fetcher.get("the-gazette", "https://www.thegazette.co.uk/notice/1");
+    expect(r.ok).toBe(false);
+    expect(r.outcome).toBe("host-not-allowed");
+    expect(calls).toEqual([]); // no byte left for the blocked host, robots included
+  });
+
+  it("wires a real DNS resolver by default when no transport is injected", () => {
+    // Production `new Fetcher()` must get the rebinding guard, not leave it inert
+    // (decisions #30/#42). A test-injected transport opts out so it never resolves.
+    expect((new Fetcher() as unknown as { resolveHost?: unknown }).resolveHost).toBeTypeOf("function");
+    expect(
+      (new Fetcher({ transport: (async () => new Response("")) as unknown as typeof fetch }) as unknown as {
+        resolveHost?: unknown;
+      }).resolveHost,
+    ).toBeUndefined();
+  });
 });

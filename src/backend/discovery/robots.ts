@@ -68,6 +68,16 @@ export function unreadable(reason: string): RobotsRules {
  * Groups are matched by user-agent. A group naming this client exactly is
  * preferred over `*`; where neither appears, nothing is restricted by the file.
  */
+/** No real rule path is this long or this starred; a longer one is hostile. */
+const MAX_RULE_PATH = 4096;
+const MAX_RULE_STARS = 64;
+
+function countStars(value: string): number {
+  let n = 0;
+  for (let i = 0; i < value.length; i += 1) if (value[i] === "*") n += 1;
+  return n;
+}
+
 export function parseRobots(body: string, agent: string = USER_AGENT_TOKEN): RobotsRules {
   const lines = body.split(/\r?\n/).map((l) => l.replace(/#.*$/, "").trim());
 
@@ -99,6 +109,11 @@ export function parseRobots(body: string, agent: string = USER_AGENT_TOKEN): Rob
       for (const a of current) {
         // An empty Disallow means "nothing is disallowed" and is not a rule.
         if (field === "disallow" && value === "") continue;
+        // Defence in depth against a hostile robots.txt: the matcher is linear
+        // and cannot be made to backtrack, but there is still no legitimate rule
+        // with a 4KB path or hundreds of wildcards, so one is dropped rather
+        // than stored and matched against every request path.
+        if (value.length > MAX_RULE_PATH || countStars(value) > MAX_RULE_STARS) continue;
         groups.get(a)?.push({ allow: field === "allow", path: value });
       }
     }
@@ -154,16 +169,45 @@ export function robotsAllows(rules: RobotsRules, pathname: string): RobotsDecisi
 /**
  * Path matching, including the `*` and `$` extensions every major crawler
  * supports and most robots files are written against.
+ *
+ * Matched with a LINEAR two-pointer glob, deliberately not a regex. The regex
+ * form (`part.*part.*…`) built from a pattern with many `*` is a textbook
+ * catastrophic-backtracking ReDoS: a crafted `robots.txt` on a crawled host
+ * (`Disallow: /a*a*a*…*aQ`) compiles to adjacent `.*` segments before a literal
+ * that fails, and testing a request path against it pins a CPU core
+ * synchronously — not covered by the fetch's network timeout. This matcher has
+ * no backtracking: `*` greedily consumes with a single remembered fallback, so
+ * the worst case is O(len(pattern) × len(path)) and a hostile pattern cannot
+ * blow up. (Parse-time caps in {@link parseRobots} bound the inputs too.)
  */
 function matches(pattern: string, pathname: string): boolean {
   if (pattern === "") return false;
   const anchored = pattern.endsWith("$");
-  const body = anchored ? pattern.slice(0, -1) : pattern;
+  // A robots path is a PREFIX match unless `$`-anchored, so a non-anchored
+  // pattern is matched as if it ended in `*` (consume the rest of the path).
+  const glob = anchored ? pattern.slice(0, -1) : `${pattern}*`;
 
-  const escaped = body
-    .split("*")
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
-    .join(".*");
-
-  return new RegExp(`^${escaped}${anchored ? "$" : ""}`).test(pathname);
+  // Two-pointer wildcard match against the whole path. `star`/`mark` remember
+  // the last `*` and where to resume — a single remembered fallback, never a
+  // tree of them, so there is no catastrophic backtracking.
+  let p = 0; // index into glob
+  let s = 0; // index into pathname
+  let star = -1; // glob index just after the last '*' seen
+  let mark = 0; // pathname index to resume from if that '*' must eat more
+  while (s < pathname.length) {
+    if (p < glob.length && glob[p] === "*") {
+      star = ++p;
+      mark = s;
+    } else if (p < glob.length && glob[p] === pathname[s]) {
+      p += 1;
+      s += 1;
+    } else if (star !== -1) {
+      p = star;
+      s = ++mark;
+    } else {
+      return false;
+    }
+  }
+  while (p < glob.length && glob[p] === "*") p += 1;
+  return p === glob.length;
 }

@@ -1,5 +1,5 @@
 import { currentViewer } from "@/app/operator/guard";
-import { getDealImage } from "@backend/store/repository";
+import { getDealImage, listRevealsForDeal } from "@backend/store/repository";
 import { MAX_DEAL_IMAGES } from "@backend/store/schema";
 import { can } from "@shared/domain/accounts";
 
@@ -8,12 +8,14 @@ export const dynamic = "force-dynamic";
 /**
  * Serve a property photo.
  *
- * Not public. A photo is shown to the two audiences the marketplace already
- * admits to deal material: staff (who run the pipeline) and an account that may
- * view deal material (the buying side). Everyone else gets a 403 — the same
- * deny-by-default posture as every surface that touches a deal. The photo
- * carries no address text and its EXIF was stripped on upload, but it is still
- * shown only to people the reveal model already lets see the opportunity. The
+ * Not public, and gated per DEAL, not per permission class. A photo is deal
+ * material, so it is shown to staff (who run the pipeline, via `view-seller-data`)
+ * and to an account that has actually OPENED this specific opportunity — a
+ * non-refunded reveal for this deal. It is deliberately NOT shown to every
+ * holder of `view-deal-material` (every certified investor/funder): deal ids
+ * appear on the public `/opportunities` list, so a blanket permission check
+ * would let any certified account pull every property's photos without paying
+ * to reveal any of them, defeating the reveal paywall (decisions #62/#63). The
  * bytes come straight from the store; nothing is computed here.
  */
 export async function GET(
@@ -29,11 +31,15 @@ export async function GET(
   const viewer = await currentViewer();
   if (viewer === undefined) return new Response("Unauthorized", { status: 401 });
 
-  const allowed =
+  // Staff see every deal's material. Everyone else must have opened THIS deal.
+  const isStaff =
     viewer.kind === "shared-operator" ||
-    (viewer.kind === "account" &&
-      (can(viewer.account, "view-seller-data").allowed ||
-        can(viewer.account, "view-deal-material").allowed));
+    (viewer.kind === "account" && can(viewer.account, "view-seller-data").allowed);
+  let allowed = isStaff;
+  if (!allowed && viewer.kind === "account") {
+    const reveals = await listRevealsForDeal(dealId);
+    allowed = reveals.some((r) => r.accountId === viewer.account.id && r.refundedAt === undefined);
+  }
   if (!allowed) return new Response("Forbidden", { status: 403 });
 
   const image = await getDealImage(dealId, index);

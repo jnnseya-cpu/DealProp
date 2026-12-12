@@ -56,6 +56,12 @@ const GUARDS = [
   "requirePermission(",
   "requireOperator(",
   "requireAccount(",
+  // The mandate/listing guards are real authorisation entry points (each calls
+  // requirePermission under the hood). Listed explicitly so an action that
+  // guards with one of them is recognised directly, not incidentally because it
+  // also happens to mention viewerAccount().
+  "requireMandateManagement(",
+  "requireListingImport(",
   "assertOperator(",
   "currentViewer(",
   "currentAccount(",

@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { requireMandateManagement, viewerAccount } from "@/app/operator/guard";
+import { requireMandateManagement, viewerAccount, viewerManagesAllMandates, type Viewer } from "@/app/operator/guard";
 import { createAndRunHunt } from "@backend/dealHunt/service";
 import { openAppraisalFromResult } from "@backend/dealHunt/handoff";
 import { runDealHuntJob } from "@backend/dealHunt/worker";
@@ -53,6 +53,22 @@ type HuntBase = (typeof ALLOWED_BASES)[number];
 function baseFrom(formData: FormData): HuntBase {
   const b = String(formData.get("base") ?? "");
   return (ALLOWED_BASES as readonly string[]).includes(b) ? (b as HuntBase) : "/operator/hunts";
+}
+
+/**
+ * May this viewer act on a run owned by `investorId`?
+ *
+ * `requireMandateManagement` admits staff (who manage every mandate) and a
+ * self-service investor (who manages only their own). The PAGES already scope a
+ * hunt to the viewer's own account; these actions take a run/result id from the
+ * form, so they re-check the same ownership here — otherwise a self-service
+ * investor could pass another investor's (unguessable, but still) id and act on
+ * their results. Staff pass; a self-service investor passes only for their own.
+ */
+function mayActForInvestor(viewer: Viewer, investorId: string | undefined): boolean {
+  if (investorId === undefined) return false;
+  if (viewerManagesAllMandates(viewer)) return true;
+  return viewerAccount(viewer)?.id === investorId;
 }
 
 export async function runHuntAction(formData: FormData): Promise<void> {
@@ -108,9 +124,13 @@ export async function openAppraisalAction(formData: FormData): Promise<void> {
   const resultId = String(formData.get("resultId") ?? "");
   const runId = String(formData.get("runId") ?? "");
   if (resultId === "" || runId === "") return;
+  const result = await getDealHuntResult(resultId);
   const run = await getDealHuntRun(runId);
-  const investorId = run?.investorId ?? viewerAccount(viewer)?.id ?? "unknown";
-  await openAppraisalFromResult(resultId, investorId);
+  if (result === undefined || run === undefined) return;
+  // The result must belong to the named run, and the viewer must own the run.
+  if (result.runId !== run.id) return;
+  if (!mayActForInvestor(viewer, run.investorId)) return;
+  await openAppraisalFromResult(resultId, run.investorId);
   revalidatePath(`${base}/${runId}`);
 }
 
@@ -124,6 +144,10 @@ export async function saveSnapshotAction(formData: FormData): Promise<void> {
 
   const result = await getDealHuntResult(resultId);
   if (result === undefined) return;
+  // Re-scope to the caller: the result's run must be one they own (or they are
+  // staff). Otherwise a self-service investor could snapshot another's result.
+  const ownerRun = await getDealHuntRun(result.runId);
+  if (!mayActForInvestor(viewer, ownerRun?.investorId)) return;
   const bundle = result.evidenceBundleId !== undefined ? await getComparableBundle(result.evidenceBundleId) : undefined;
   const claims = await listEvidenceClaims(result.propertyId);
   const decision = decisionFromResult(result, bundle?.bundle, claims);
@@ -162,6 +186,10 @@ export async function compareAction(formData: FormData): Promise<void> {
   for (const id of ids.slice(0, 4)) {
     const result = await getDealHuntResult(id);
     if (result === undefined) continue;
+    // Only compare results from runs the caller owns (or any, if staff), so a
+    // comparison cannot be assembled from another investor's results.
+    const ownerRun = await getDealHuntRun(result.runId);
+    if (!mayActForInvestor(viewer, ownerRun?.investorId)) continue;
     const bundle = result.evidenceBundleId !== undefined ? await getComparableBundle(result.evidenceBundleId) : undefined;
     const claims = await listEvidenceClaims(result.propertyId);
     entries.push({
@@ -192,6 +220,7 @@ export async function watchHuntAction(formData: FormData): Promise<void> {
   if (account === undefined || runId === "") return;
   const run = await getDealHuntRun(runId);
   if (run === undefined) return;
+  if (!mayActForInvestor(viewer, run.investorId)) return;
   const query = await getDealHuntQuery(run.queryId);
   if (query === undefined) return;
 
@@ -217,6 +246,7 @@ export async function runWatchAction(formData: FormData): Promise<void> {
   if (account === undefined || watchId === "") return;
   const watch = await getWatchCursor(watchId);
   if (watch === undefined) return;
+  if (!mayActForInvestor(viewer, watch.ownerId)) return;
   const query = await getDealHuntQuery(watch.queryId);
   if (query === undefined) return;
 

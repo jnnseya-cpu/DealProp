@@ -60,12 +60,41 @@ describe("failing open", () => {
 });
 
 describe("identifying the caller", () => {
-  it("reads the first entry of x-forwarded-for, not the last", () => {
-    // The first is the client; the rest are proxies. Reading the last limits
-    // our own proxy, which means one bad actor exhausts everybody's allowance.
-    expect(callerFrom(new Headers({ "x-forwarded-for": "9.9.9.9, 10.0.0.1, 10.0.0.2" }))).toBe(
-      "9.9.9.9",
+  it("reads the client from the RIGHT of x-forwarded-for, not the spoofable left", () => {
+    // Behind one trusted proxy (the default), the real client is the entry our
+    // own proxy appended — the LAST one. The left entries are whatever the
+    // client sent and must never be trusted: rotating them to evade the limit
+    // is exactly the bypass this guards against.
+    expect(callerFrom(new Headers({ "x-forwarded-for": "9.9.9.9, 10.0.0.1, 1.2.3.4" }))).toBe(
+      "1.2.3.4",
     );
+  });
+
+  it("a spoofed leading entry cannot change the bucket", () => {
+    // Same real client (appended last), different attacker-supplied left entry.
+    const a = callerFrom(new Headers({ "x-forwarded-for": "evil-1, 1.2.3.4" }));
+    const b = callerFrom(new Headers({ "x-forwarded-for": "evil-2, 1.2.3.4" }));
+    expect(a).toBe("1.2.3.4");
+    expect(b).toBe("1.2.3.4");
+    expect(a).toBe(b);
+  });
+
+  it("honours TRUSTED_PROXY_HOPS for a deeper chain", () => {
+    const prev = process.env.TRUSTED_PROXY_HOPS;
+    try {
+      process.env.TRUSTED_PROXY_HOPS = "2"; // two trusted proxies in front
+      expect(callerFrom(new Headers({ "x-forwarded-for": "9.9.9.9, 1.2.3.4, 10.0.0.1" }))).toBe(
+        "1.2.3.4",
+      );
+    } finally {
+      if (prev === undefined) delete process.env.TRUSTED_PROXY_HOPS;
+      else process.env.TRUSTED_PROXY_HOPS = prev;
+    }
+  });
+
+  it("clamps to the left-most when the chain is shorter than the hop count", () => {
+    // A spoofed single-entry header must not read past the start of the array.
+    expect(callerFrom(new Headers({ "x-forwarded-for": "1.2.3.4" }))).toBe("1.2.3.4");
   });
 
   it("falls back to x-real-ip and then to one shared bucket", () => {

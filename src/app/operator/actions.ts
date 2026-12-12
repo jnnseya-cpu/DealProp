@@ -10,6 +10,7 @@ import {
   operatorPasswordMatches,
 } from "@backend/auth/operator";
 import { createSession, SESSION_COOKIE, SESSION_SECONDS } from "@backend/auth/session";
+import { safeRedirect } from "@shared/redirect";
 import { cookieScope } from "@backend/auth/cookie";
 import { hashPassword, needsRehash, verifyPassword } from "@backend/auth/password";
 import { isEmailVerified } from "@shared/domain/accounts";
@@ -108,7 +109,7 @@ export async function signIn(
     });
     await audit("sign-in", { account });
     revalidatePath("/", "layout");
-    redirect(next.startsWith("/") && !next.startsWith("//") ? next : "/deals");
+    redirect(safeRedirect(next, "/deals"));
   }
 
   if (!(await operatorPasswordMatches(submitted, secret))) {
@@ -137,7 +138,7 @@ export async function signIn(
 
   // Only same-origin paths, so a crafted `next` cannot bounce a signed-in
   // operator to an attacker's site.
-  redirect(next.startsWith("/") && !next.startsWith("//") ? next : "/deals");
+  redirect(safeRedirect(next, "/deals"));
 }
 
 export async function signOut(): Promise<void> {

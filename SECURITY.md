@@ -89,3 +89,37 @@ already made"):
 
 Treat this file as the current, enforced posture, not a guarantee. If you can
 make a test here go red, you have found something worth reporting.
+
+## Full-system audit — 2026-12-12
+
+A deep audit across authentication, authorisation, injection, SSRF, crypto,
+ReDoS, path traversal, deserialization and information leakage. The core was
+found sound (parameterised SQL throughout, authenticated field encryption,
+CSPRNG tokens, raw-body webhook verification, scrypt with stored parameters,
+constant-time comparisons everywhere, no command-injection or string-to-code
+sinks, images stored inline so no path traversal). Six issues were found and
+fixed, each pinned by a regression test:
+
+- **Rate-limit bypass via `X-Forwarded-For` spoofing (high).** The client was
+  read from the left of the chain, which a client controls behind an appending
+  proxy — rotating it gave a fresh bucket per request and defeated the sign-in
+  flood protection. Now read from the right (`TRUSTED_PROXY_HOPS`, default 1).
+- **Property-photo access not gated on a reveal (medium).** The image route
+  allowed any `view-deal-material` holder to fetch any deal's photos; deal ids
+  are public, so it bypassed the paid reveal. Now staff-or-reveal-of-this-deal.
+- **ReDoS in robots.txt matching (medium).** A crafted `robots.txt` on a crawled
+  host could drive the path matcher into catastrophic backtracking. Replaced the
+  regex with a linear matcher and capped pattern size at parse time.
+- **Inert SSRF DNS-rebinding guard (medium/low).** The Fetcher's rebinding
+  defence was never wired in production. Now on by default (a `node:dns`
+  resolver), and the resolve check runs before the first byte (robots included).
+- **Open redirect in operator sign-in (low).** `/\evil.com` slipped the `//`
+  check; several browsers normalise `\` to `/`. Now a strict same-origin path
+  check (`isSafeInternalPath`).
+- **Deal Hunt actions not re-scoped to the caller (low).** Snapshot/compare/
+  appraisal/watch actions now re-check run ownership, matching the page guards.
+
+Residual, accepted for now: the email-extraction regex in discovery runs on
+fetched HTML capped at 2MB; it is polynomial, not catastrophic, and runs only on
+the operator/cron crawl path — noted, not fixed. As ever, this is defence in
+depth, not a guarantee of invulnerability.

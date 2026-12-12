@@ -1,3 +1,4 @@
+import { lookup } from "node:dns/promises";
 import { assertSourceUsable } from "@shared/domain/sources";
 import {
   parseRobots,
@@ -7,6 +8,20 @@ import {
   userAgentString,
   type RobotsRules,
 } from "@backend/discovery/robots";
+
+/**
+ * The production DNS resolver for the rebinding guard.
+ *
+ * Returns every address a host resolves to, so {@link Fetcher} can refuse a host
+ * whose name is public but whose A/AAAA record points at a private or
+ * loopback address (the DNS-rebinding / SSRF case the literal host check cannot
+ * see). Wired in by default for a real (non-injected) transport; a test that
+ * injects a fake transport never resolves, which is why this is not forced on.
+ */
+async function resolveAllAddresses(hostname: string): Promise<readonly string[]> {
+  const records = await lookup(hostname, { all: true });
+  return records.map((r) => r.address);
+}
 
 /**
  * The outbound path for unauthenticated discovery crawling.
@@ -211,7 +226,13 @@ export class Fetcher {
     this.transport = options.transport ?? fetch;
     this.now = options.now ?? (() => Date.now());
     this.sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
-    this.resolveHost = options.resolveHost;
+    // Rebinding protection on by default in production. If a resolver was given,
+    // use it; otherwise, when a REAL transport is in use (no fake injected),
+    // default to a node:dns resolver so the guard is live rather than inert —
+    // the whole point of the check (decisions #30/#42: a control nothing calls
+    // is not a control). A test that injects its own transport does not resolve.
+    this.resolveHost =
+      options.resolveHost ?? (options.transport === undefined ? resolveAllAddresses : undefined);
   }
 
   /** Requests made so far in this run. */
@@ -317,20 +338,23 @@ export class Fetcher {
     // rather than trusted. `redirect: "manual"` returns the 30x to us.
     let current = parsed;
     for (let hop = 0; ; hop += 1) {
-      // 4. robots.txt, for this hop's host and path.
+      // 4. DNS-rebinding check FIRST, before any byte leaves for this host —
+      // otherwise the robots.txt GET below would itself hit a rebinding target
+      // before the address was ever checked.
+      const dnsBlocked = await resolveBlocked(current);
+      if (dnsBlocked !== undefined) return dnsBlocked;
+
+      // 5. robots.txt, for this hop's host and path.
       const rules = await this.robotsFor(current);
       const decision = robotsAllows(rules, current.pathname);
       if (!decision.allowed) {
         return fail("robots-disallowed", `robots.txt: ${decision.reason}`);
       }
 
-      // 5. Rate limit: the publisher's stated delay or our floor, whichever is slower.
+      // 6. Rate limit: the publisher's stated delay or our floor, whichever is slower.
       await this.pace(current.hostname, rules.crawlDelaySeconds);
 
-      const dnsBlocked = await resolveBlocked(current);
-      if (dnsBlocked !== undefined) return dnsBlocked;
-
-      // 6. The request itself.
+      // 7. The request itself.
       try {
         this.used += 1;
         const response = await this.transport(current.toString(), {

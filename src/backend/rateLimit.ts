@@ -163,22 +163,54 @@ export function consume(
 }
 
 /**
- * Who is asking, from the headers a proxy sets.
+ * How many trusted reverse proxies sit in front of this process.
  *
- * `x-forwarded-for` is a list and the **first** entry is the client; the rest
- * are proxies. Reading the last one limits the proxy instead of the caller,
- * which means one bad actor exhausts everybody's allowance. Where no address
- * can be read the caller is bucketed as "unknown" rather than allowed
- * unlimited: several unidentified callers sharing one bucket is a worse
- * experience for them and a better one than having no bound at all.
+ * One by default — a single nginx or a single platform edge (Vercel) — which is
+ * this deployment's shape. Overridable with `TRUSTED_PROXY_HOPS` for a different
+ * topology. It is the one number that decides which `X-Forwarded-For` entry is
+ * the real client, so it is read from configuration rather than guessed.
+ */
+function trustedProxyHops(): number {
+  const raw = typeof process !== "undefined" ? process.env.TRUSTED_PROXY_HOPS : undefined;
+  const n = raw === undefined ? 1 : Number(raw);
+  return Number.isInteger(n) && n >= 1 ? n : 1;
+}
+
+/**
+ * Who is asking, from the headers the proxy sets.
+ *
+ * The subtlety that matters for a security control: behind a proxy that
+ * APPENDS to `X-Forwarded-For` (nginx's `$proxy_add_x_forwarded_for`, the usual
+ * case), the **left-most** entry is whatever the client sent — it is
+ * attacker-controlled. Trusting it lets a caller send a different
+ * `X-Forwarded-For` on every request, land in a fresh bucket each time and
+ * evade the limit entirely, which would defeat the sign-in/scrypt flood
+ * protection this module exists for.
+ *
+ * So the client is read from the **right**: with one trusted proxy in front
+ * (the default), the real client is the LAST entry — the address our own proxy
+ * observed and appended, which a client cannot forge past. With N trusted
+ * proxies it is the Nth from the end. `x-real-ip`, which a correctly configured
+ * proxy sets to the connecting address, is the fallback; "unknown" (one shared
+ * bucket) is the last resort, never an unbounded allow.
  */
 export function callerFrom(headers: Headers): string {
   const forwarded = headers.get("x-forwarded-for");
   if (forwarded !== null && forwarded.trim() !== "") {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first !== undefined && first !== "") return first;
+    const parts = forwarded.split(",").map((p) => p.trim()).filter((p) => p !== "");
+    if (parts.length > 0) {
+      // The entry our outermost trusted proxy appended. Clamp to the left-most
+      // if the chain is shorter than the configured hop count (a misconfigured
+      // or spoofed-short header), which is still no worse than the old
+      // behaviour and never reads past the start of the array.
+      const idx = Math.max(0, parts.length - trustedProxyHops());
+      const chosen = parts[idx];
+      if (chosen !== undefined && chosen !== "") return chosen;
+    }
   }
-  return headers.get("x-real-ip")?.trim() ?? "unknown";
+  const realIp = headers.get("x-real-ip")?.trim();
+  if (realIp !== undefined && realIp !== "") return realIp;
+  return "unknown";
 }
 
 /** Reset everything. Tests only — there is no call site in the app. */
