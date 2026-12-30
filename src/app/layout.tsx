@@ -8,11 +8,33 @@ import { companyIdentity } from "@shared/domain/identity";
 import { jsonLdScript, organizationJsonLd, websiteJsonLd } from "@shared/domain/blog";
 import { siteUrl, SITE_NAME } from "@backend/site";
 
+const SITE_DESCRIPTION =
+  "Problems become deals. Deals find capital. Capital closes property. An AI deal engine for motivated sellers, dealmakers and lenders.";
+
 export const metadata: Metadata = {
+  // Absolute base for canonical URLs, Open Graph and the sitemap, so a relative
+  // path like /og.png resolves to the live origin rather than being dropped.
+  metadataBase: new URL(siteUrl()),
   title: "Lode — Property Deal OS",
-  description:
-    "Problems become deals. Deals find capital. Capital closes property. An AI deal engine for motivated sellers, dealmakers and lenders.",
+  description: SITE_DESCRIPTION,
   applicationName: "Lode",
+  // The site is one entity across every share; set once here and every page
+  // inherits a rich card unless it overrides with its own (the blog does).
+  openGraph: {
+    type: "website",
+    siteName: "Lode",
+    title: "Lode — Property Deal OS",
+    description: SITE_DESCRIPTION,
+    locale: "en_GB",
+    url: "/",
+    images: [{ url: "/og.png", width: 1200, height: 630, alt: "Lode — Property Deal OS" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Lode — Property Deal OS",
+    description: SITE_DESCRIPTION,
+    images: ["/og.png"],
+  },
   manifest: "/manifest.webmanifest",
   icons: {
     icon: [{ url: "/icons/favicon-32.png", sizes: "32x32", type: "image/png" }],

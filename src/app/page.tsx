@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { runDealDirector } from "@shared/domain/director";
 import { dealRevenue, DEFAULT_ASSUMPTIONS } from "@shared/domain/revenue";
@@ -45,6 +46,13 @@ import type { OccupancyStatus } from "@shared/domain/types";
  * A Record rather than a ternary, so a fourth occupancy status is a type error
  * here instead of being quietly described as owner-occupied on the front page.
  */
+// The homepage is the canonical "/" — stated explicitly so a crawler that
+// reaches it via a tracking or referral query keeps one canonical URL. Title,
+// description and the share card are inherited from the root layout.
+export const metadata: Metadata = {
+  alternates: { canonical: "/" },
+};
+
 const OCCUPANCY_LABELS: Record<OccupancyStatus, string> = {
   vacant: "vacant",
   "owner-occupied": "owner-occupied",
