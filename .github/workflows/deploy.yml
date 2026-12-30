@@ -80,11 +80,26 @@ jobs:
         with:
           context: .
           push: true
-          # The public site URL is the only build arg the image needs; the
-          # statutory identity and every secret are read at runtime from the
-          # VPS's app.env, never baked into a layer.
+          # Public, non-secret identifiers baked into the image so the
+          # prerendered marketing pages carry the statutory footer disclosures
+          # immediately after a fresh deploy, not only once ISR revalidates them
+          # against the VPS's runtime env. These are printed on every page by
+          # law, so they are repository VARIABLES (not secrets); an unset one is
+          # simply empty and the page falls back to the runtime value. Every
+          # actual secret is still read only at runtime from the VPS's app.env.
           build-args: |
             NEXT_PUBLIC_SITE_URL=https://www.lodeprop.com
+            COMPANY_LEGAL_NAME=${{ vars.COMPANY_LEGAL_NAME }}
+            COMPANY_TRADING_NAME=${{ vars.COMPANY_TRADING_NAME }}
+            COMPANY_NUMBER=${{ vars.COMPANY_NUMBER }}
+            COMPANY_PLACE_OF_REGISTRATION=${{ vars.COMPANY_PLACE_OF_REGISTRATION }}
+            COMPANY_REGISTERED_OFFICE=${{ vars.COMPANY_REGISTERED_OFFICE }}
+            CONTACT_EMAIL=${{ vars.CONTACT_EMAIL }}
+            ICO_REGISTRATION=${{ vars.ICO_REGISTRATION }}
+            AML_SUPERVISION=${{ vars.AML_SUPERVISION }}
+            REDRESS_SCHEME=${{ vars.REDRESS_SCHEME }}
+            DATA_PROTECTION_CONTACT=${{ vars.DATA_PROTECTION_CONTACT }}
+            CONTACT_PHONE=${{ vars.CONTACT_PHONE }}
           tags: |
             ghcr.io/jnnseya-cpu/dealprop:latest
             ghcr.io/jnnseya-cpu/dealprop:${{ github.sha }}
